@@ -116,7 +116,7 @@ Antwortcodes für das Formular: `invalid`+`field`, `links`, `email_domain`+`doma
 - `/abonnement` zeigt ein laufendes Abo nur noch lesend mit Hinweis und Knopf „Arrêter“; `update` → 409 `discontinued`. Alte Links in Mails bleiben gültig und zeigen „Arrêtée … par la boulangerie“.
 - CGV Art. 8 ist ein kurzer Hinweis auf die Einstellung (Nummerierung bleibt), Datenschutz ohne Abo-Daten, Löschfrist der alten Abos (60 Tage nach Ende) steht noch drin.
 - Nachricht an Benjamin: [memory/MAILS-benjamin-abo-aus.md](memory/MAILS-benjamin-abo-aus.md).
-- Lokal geprüft: Harness mit Fake-Redis + Mock-Resend, 30 Fälle grün, dazu `subscribe: true`/`"yes"` im Payload → normale Bestellung (Scratchpad `abo-aus/`, nicht im Repo). Typecheck, Lint, Build, Servercode mit `tsc --types node` sauber; Formular, `/abonnement` und CGV im Browser angesehen.
+- Lokal geprüft: Harness mit Fake-Redis + Mock-Resend, 30 Fälle grün, dazu `subscribe: true`/`"yes"` im Payload → normale Bestellung (Scratchpad `abo-aus/`, nicht im Repo). Typecheck, Lint, Build, Servercode mit `tsc --types node` sauber; Formular, `/abonnement` und CGV im Browser angesehen. Echt über Resend geprüft auf der Branch-Preview (Test-Abo `+test7` beendet, beide Mails ohne Fehler, zweiter Lauf schickt nichts).
 
 Ursprüngliche Beschreibung (historisch):
 
