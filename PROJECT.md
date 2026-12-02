@@ -108,7 +108,17 @@ Antwortcodes für das Formular: `invalid`+`field`, `links`, `email_domain`+`doma
 
 **Lokal testen:** `RESEND_BASE_URL` lenkt das Resend-SDK auf einen Mock-Server, `KV_REST_API_URL` den Upstash-Client; die Funktion mit `npx esbuild api/order.ts --bundle --platform=node --format=cjs` bündeln und den Handler direkt aufrufen. So am 2026-10-05 mit 26 Fällen geprüft (Harness lag im Scratchpad, nicht im Repo). Achtung: der Upstash-Client bündelt Befehle automatisch (`POST …/pipeline` mit Liste von Befehlen) und erwartet Strings base64-kodiert (außer `"OK"`); ein Mock muss beides können.
 
-## 🔁 Commandes régulières (Abo, seit 2026-10-12)
+## 🔁 Commandes régulières (Abo, 2026-10-12 bis 2026-12-02, abgeschaltet)
+
+**Abgeschaltet am 2026-12-02 auf Wunsch von Benjamin** („Manche vergessen es oder ändern die Bestellung“). Seitdem:
+- Formular ohne Häkchen; [api/order.ts](api/order.ts) legt kein Abo mehr an und ignoriert ein `subscribe: true` (alte, vom Service Worker gecachte Formulare bestellen damit normal).
+- Nachtlauf ([server/daily.ts](server/daily.ts) → `discontinueSubs`): nach den Endlisten wird jedes noch aktive Abo beendet (`endedBy: 'bakery'`), der Kunde bekommt `buildSubDiscontinued` („Votre commande régulière du … s'arrête“, bereits auf einer Endliste stehende Termine bleiben und werden genannt), Benjamin eine Sammelmail `buildDiscontinuedSummary` („Commandes régulières arrêtées — N clients prévenus“, Name, Mail, Telefon, Positionen, ⚠ bei gescheiterter Kundenmail). Max. 30 pro Lauf, Rest beim Keepalive 05:00. Läuft nur, wenn keine Endliste in derselben Nacht gescheitert ist. Report-Feld `discontinued: {sent, failed, pending}` statt `reminders`/`notices`. Erinnerungs- und Urlaubsmails sind entfernt.
+- `/abonnement` zeigt ein laufendes Abo nur noch lesend mit Hinweis und Knopf „Arrêter“; `update` → 409 `discontinued`. Alte Links in Mails bleiben gültig und zeigen „Arrêtée … par la boulangerie“.
+- CGV Art. 8 ist ein kurzer Hinweis auf die Einstellung (Nummerierung bleibt), Datenschutz ohne Abo-Daten, Löschfrist der alten Abos (60 Tage nach Ende) steht noch drin.
+- Nachricht an Benjamin: [memory/MAILS-benjamin-abo-aus.md](memory/MAILS-benjamin-abo-aus.md).
+- Lokal geprüft: Harness mit Fake-Redis + Mock-Resend, 23 Fälle grün, dazu `subscribe: true`/`"yes"` im Payload → normale Bestellung (Scratchpad `abo-aus/`, nicht im Repo). Typecheck, Lint, Build, Servercode mit `tsc --types node` sauber; Formular, `/abonnement` und CGV im Browser angesehen.
+
+Ursprüngliche Beschreibung (historisch):
 
 Kunde hakt im Formular „Répéter cette commande chaque semaine“ an. Die Bestellung selbst ist normal; ab der Folgewoche wiederholt sie sich jeden gleichen Wochentag, bis der Kunde oder Benjamin sie beendet. Rechtlich: CGV Art. 8, Datenschutz (Speicherung bis 60 Tage nach Ende).
 

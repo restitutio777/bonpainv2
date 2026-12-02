@@ -4,14 +4,17 @@
 //   1. Check the payload: field formats, product names and the order lead
 //      time against Sanity, and that the customer's email domain exists.
 //      Apply the abuse limits.
-//   2. With "subscribe": create the regular order (server/subscriptions.ts).
-//      This first order is a normal one; the regular order starts a week later.
-//   3. Store the order in Upstash Redis under `orders:{pickupDateISO}` and
-//      read back ALL orders for that pickup day, regular orders included.
-//   4. Send Benjamin a DIGEST email with aggregate counts + per-customer
+//   2. Store the order in Upstash Redis under `orders:{pickupDateISO}` and
+//      read back ALL orders for that pickup day.
+//   3. Send Benjamin a DIGEST email with aggregate counts + per-customer
 //      list — subject is constant per pickup day so Gmail threads them.
-//   5. Only once Benjamin's email is accepted, send the customer a
-//      confirmation (with the personal link for a regular order).
+//   4. Only once Benjamin's email is accepted, send the customer a
+//      confirmation.
+//
+// Regular orders ("Répéter cette commande chaque semaine") were discontinued
+// on 2026-12-02 at the bakery's request. A form still cached by an installed
+// app may send `subscribe: true`: it is ignored, the order goes through as a
+// normal one.
 //
 // The response always says what actually happened, because the form shows
 // it to the customer: an order Benjamin did not receive is an error, and a
@@ -25,46 +28,32 @@
 //   ORDER_FROM_EMAIL       — verified Resend sender, e.g. orders@bonpainfaitmain.be
 //   ORDER_TO_EMAIL_PREVIEW — optional: where preview deployments send the
 //                            bakery mail (default: the test order's own address)
-//   SUBSCRIPTION_SECRET    — signs the links to manage regular orders
 //   KV_REST_API_URL        — auto-injected by Vercel/Upstash integration
 //   KV_REST_API_TOKEN      — auto-injected by Vercel/Upstash integration
 //
 // Degradation:
 //   - No Resend keys → 503, the form tells the customer to phone.
 //   - No Redis → single-order email to Benjamin instead of the digest, and
-//     no rate limits (the payload checks still apply). Regular orders need
-//     Redis, Sanity and the secret: without them → 503, nothing is sent.
+//     no rate limits (the payload checks still apply).
 
 import {
-  addDays,
   applyCors,
   bakeryInbox,
   clientIp,
   earliestPickup,
   hashed,
   KEY_PREFIX,
-  linkSecretConfigured,
   mailFromEnv,
-  manageUrl,
   overLimit,
   redisFromEnv,
   send,
   type Req,
   type Res,
 } from '../server/common.js'
-import { fetchCatalog, isOffered, isSalesDay } from '../server/catalog.js'
+import { fetchCatalog } from '../server/catalog.js'
 import { ITEM_NAME_FALLBACK, checkPayload, isRejection, mailDomainExists } from '../server/checks.js'
 import { buildBakerDigest, buildBakerSingleOrder, dayEntries, storeOrder } from '../server/day.js'
 import { buildCustomerConfirmation } from '../server/mails.js'
-import {
-  SUB_LIMITS,
-  activeSubs,
-  deleteSub,
-  newSubId,
-  saveSub,
-  type SubItem,
-  type Subscription,
-} from '../server/subscriptions.js'
 
 const LIMITS = {
   perIpPerHour: 6,
@@ -74,11 +63,6 @@ const LIMITS = {
   // phone instead of failing later on the mail quota.
   perDay: 40,
 }
-
-// What the customer ticks in the form (src/components/OrderForm.tsx). Stored
-// with the regular order as the record of what was agreed.
-const CONSENT_TEXT =
-  "Répéter cette commande chaque semaine, le même jour, jusqu'à ce que je l'arrête. Rappel par e-mail avant chaque retrait ; une commande non annulée dans les délais et non retirée reste due (CGV, article 8)."
 
 export default async function handler(req: Req, res: Res) {
   applyCors(req, res)
@@ -95,7 +79,7 @@ export default async function handler(req: Req, res: Res) {
   if (isRejection(checked)) {
     return res.status(checked.status).json(checked.body)
   }
-  const { order, lines, subscribe } = checked
+  const { order, lines } = checked
 
   // Metadata only. The full order goes to the log solely when it would
   // otherwise be lost (below); everything else is in Redis and the mails.
@@ -108,7 +92,6 @@ export default async function handler(req: Req, res: Res) {
       pickup: order.pickup.date,
       lines: lines.length,
       total: order.total,
-      subscribe,
       region: process.env.VERCEL_REGION,
     })
   )
@@ -142,42 +125,6 @@ export default async function handler(req: Req, res: Res) {
     }
   }
 
-  // Regular order: everything checked before anything is stored or sent.
-  let subItems: SubItem[] | null = null
-  if (subscribe) {
-    if (!redis || !catalog || !linkSecretConfigured()) {
-      console.error('[order] regular order impossible: Redis, Sanity or SUBSCRIPTION_SECRET missing')
-      return res.status(503).json({ error: 'subscription_unavailable' })
-    }
-    if (!isSalesDay(catalog, order.pickup.jour)) return res.status(400).json({ error: 'invalid', field: 'jour' })
-    const offered = new Map(catalog.products.filter(isOffered).map((p) => [p.name, p]))
-    subItems = []
-    for (const line of lines) {
-      const p = offered.get(line.name)
-      if (!p) return res.status(409).json({ error: 'products_changed' })
-      // Would never be made on that weekday: say so now, not every week.
-      if (p.availability === 'saturday' && order.pickup.jour !== 'samedi') {
-        return res.status(400).json({ error: 'saturday_only', product: p.name })
-      }
-      subItems.push({ id: p._id, name: p.name, qty: line.qty })
-    }
-    let existing: Subscription[]
-    try {
-      existing = await activeSubs(redis)
-    } catch (e) {
-      console.error('[order] could not read regular orders', e)
-      return res.status(503).json({ error: 'subscription_unavailable' })
-    }
-    const email = order.customer.email.toLowerCase()
-    if (existing.some((s) => s.customer.email.toLowerCase() === email && s.weekday === order.pickup.jour)) {
-      return res.status(409).json({ error: 'subscription_exists', jour: order.pickup.jour })
-    }
-    if (existing.length >= SUB_LIMITS.maxActive) {
-      console.error('[order] regular order limit reached')
-      return res.status(503).json({ error: 'subscription_full' })
-    }
-  }
-
   if (redis) {
     const address = order.customer.email.toLowerCase()
     if (await overLimit(redis, `${KEY_PREFIX}ratelimit:email:${hashed(address)}`, LIMITS.perAddressPerDay, 24 * 3600)) {
@@ -191,32 +138,6 @@ export default async function handler(req: Req, res: Res) {
     }
   }
 
-  let sub: Subscription | null = null
-  if (subItems && redis) {
-    const now = new Date().toISOString()
-    sub = {
-      id: newSubId(),
-      customer: order.customer,
-      weekday: order.pickup.jour,
-      items: subItems,
-      ...(order.remarques ? { remarques: order.remarques } : {}),
-      startDate: addDays(order.pickup.date, 7),
-      skipDates: [],
-      status: 'active',
-      createdAt: now,
-      consent: { at: now, text: CONSENT_TEXT },
-    }
-    try {
-      await saveSub(redis, sub)
-    } catch (e) {
-      console.error('[order] could not store the regular order', e)
-      return res.status(503).json({ error: 'subscription_unavailable' })
-    }
-  }
-  const rollbackSub = async () => {
-    if (sub && redis) await deleteSub(redis, sub.id).catch((e) => console.error('[order] rollback failed', e))
-  }
-
   // The day's digest. If Redis isn't available, fall back to a single-order
   // email so the order isn't lost.
   let bakerEmail: { subject: string; text: string; html: string }
@@ -226,7 +147,6 @@ export default async function handler(req: Req, res: Res) {
       unstore = await storeOrder(redis, {
         ...order,
         receivedAt: new Date().toISOString(),
-        ...(sub ? { subscriptionId: sub.id } : {}),
       })
       const entries = await dayEntries(redis, order.pickup.date, catalog)
       bakerEmail = entries.length
@@ -258,15 +178,10 @@ export default async function handler(req: Req, res: Res) {
     console.error('[order] baker email failed', bakerFailure)
     console.error('[order] order NOT delivered:', JSON.stringify(order))
     await unstore?.()
-    await rollbackSub()
     return res.status(502).json({ error: 'delivery_failed' })
   }
 
-  const customerUrl = sub ? manageUrl('customer', sub.id) : undefined
-  const customerMail = buildCustomerConfirmation(
-    order,
-    sub && customerUrl && catalog ? { firstDate: sub.startDate, url: customerUrl, leadDays: catalog.leadDays } : undefined
-  )
+  const customerMail = buildCustomerConfirmation(order)
   const customerFailure = await send(mail.resend, {
     from: mail.fromEmail,
     to: [order.customer.email],
@@ -277,14 +192,10 @@ export default async function handler(req: Req, res: Res) {
     tags: [{ name: 'kind', value: 'confirmation' }],
   })
 
-  // The form shows the link as well: without the confirmation it is the
-  // customer's only way to manage the regular order.
-  const regular = sub && customerUrl ? { manageUrl: customerUrl, firstDate: sub.startDate } : {}
-
   if (customerFailure) {
     console.warn('[order] customer confirmation failed', customerFailure)
-    return res.status(200).json({ ok: true, confirmation: 'failed', ...regular })
+    return res.status(200).json({ ok: true, confirmation: 'failed' })
   }
 
-  return res.status(200).json({ ok: true, confirmation: 'sent', ...regular })
+  return res.status(200).json({ ok: true, confirmation: 'sent' })
 }

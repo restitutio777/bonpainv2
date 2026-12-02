@@ -3,7 +3,8 @@
 // POST { action, ref, … }  — never GET: mail scanners open links in emails,
 // and opening the page must not change anything.
 //   get     customer or bakery: the regular order and its next dates
-//   update  customer: items, weeks off, remark (only dates still open for orders)
+//   update  no longer possible: regular orders were discontinued on
+//           2026-12-02 (server/daily.ts ends the remaining ones) → 409
 //   end     customer or bakery: stop it for good; the customer gets an email
 //
 // `ref` is "id.token" (customer) or "b.id.token" (bakery), signed with
@@ -18,23 +19,19 @@ import {
   earliestPickup,
   hashed,
   mailFromEnv,
-  manageUrl,
   overLimit,
   redisFromEnv,
   send,
   todayBrussels,
   verifyRef,
-  weekdayOf,
   type LinkRole,
   type Req,
   type Res,
 } from '../server/common.js'
 import { fetchCatalog, isOffered, type Catalog } from '../server/catalog.js'
-import { checkRemarques, isRejection } from '../server/checks.js'
 import { finalListSent } from '../server/day.js'
-import { buildSubChanged, buildSubEnded } from '../server/mails.js'
+import { buildSubEnded } from '../server/mails.js'
 import {
-  SUB_LIMITS,
   dateState,
   endSub,
   isDue,
@@ -42,13 +39,11 @@ import {
   nextDates,
   saveSub,
   type DateState,
-  type SubItem,
   type Subscription,
 } from '../server/subscriptions.js'
 
 const LIMITS = {
   perIpPerHour: 60,
-  changesPerDay: 10,
 }
 
 const DATES_SHOWN = 10
@@ -101,61 +96,6 @@ function view(sub: Subscription, role: LinkRole, catalog: Catalog): SubView {
 const fail = (res: Res, status: number, error: string, extra: Record<string, unknown> = {}) =>
   res.status(status).json({ error, ...extra })
 
-/** Validates the customer's edit. Returns the updated subscription or an error code. */
-function applyUpdate(
-  sub: Subscription,
-  body: { items?: unknown; skipDates?: unknown; remarques?: unknown },
-  catalog: Catalog
-): Subscription | { error: string; field?: string } {
-  const today = todayBrussels()
-  const earliest = earliestPickup(catalog.leadDays)
-
-  // Items: offered products only, each once, 1–20 each.
-  if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > SUB_LIMITS.maxItems) {
-    return { error: 'invalid', field: 'items' }
-  }
-  const byId = new Map(catalog.products.map((p) => [p._id, p]))
-  const items: SubItem[] = []
-  for (const raw of body.items as { id?: unknown; qty?: unknown }[]) {
-    const p = typeof raw?.id === 'string' ? byId.get(raw.id) : undefined
-    const qty = raw?.qty
-    if (!p || !isOffered(p)) return { error: 'products_changed' }
-    if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1 || qty > SUB_LIMITS.maxQty) {
-      return { error: 'invalid', field: 'items' }
-    }
-    if (p.availability === 'saturday' && sub.weekday !== 'samedi') return { error: 'invalid', field: 'items' }
-    if (items.some((i) => i.id === p._id)) return { error: 'invalid', field: 'items' }
-    items.push({ id: p._id, name: p.name, qty })
-  }
-
-  // Weeks off: only dates still open for orders can change; closed ones keep their state.
-  if (!Array.isArray(body.skipDates) || body.skipDates.length > 60) return { error: 'invalid', field: 'skipDates' }
-  const horizon = addDays(today, SUB_LIMITS.horizonDays)
-  const requested = new Set<string>()
-  for (const d of body.skipDates) {
-    if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d) || weekdayOf(d) !== sub.weekday) {
-      return { error: 'invalid', field: 'skipDates' }
-    }
-    if (d >= earliest && d >= sub.startDate && d <= horizon) requested.add(d)
-  }
-  const kept = sub.skipDates.filter((d) => d >= today && d < earliest)
-  const skipDates = [...new Set([...kept, ...requested])].sort()
-
-  const remarques = checkRemarques(body.remarques)
-  if (isRejection(remarques)) return { error: 'invalid', field: 'remarques' }
-
-  return {
-    ...sub,
-    items,
-    skipDates,
-    ...(remarques ? { remarques } : { remarques: undefined }),
-    updatedAt: new Date().toISOString(),
-  }
-}
-
-const sameContent = (a: Subscription, b: Subscription) =>
-  JSON.stringify([a.items, a.skipDates, a.remarques ?? '']) === JSON.stringify([b.items, b.skipDates, b.remarques ?? ''])
-
 export default async function handler(req: Req, res: Res) {
   applyCors(req, res)
   if (req.method === 'OPTIONS') return res.status(204).end()
@@ -183,33 +123,7 @@ export default async function handler(req: Req, res: Res) {
   const mail = mailFromEnv()
   if (!mail) return fail(res, 503, 'unavailable')
 
-  if (action === 'update') {
-    if (who.role !== 'customer') return fail(res, 403, 'forbidden')
-    if (sub.status !== 'active') return fail(res, 409, 'ended', { view: view(sub, who.role, catalog) })
-    const updated = applyUpdate(sub, body, catalog)
-    if ('error' in updated) return fail(res, updated.error === 'products_changed' ? 409 : 400, updated.error, updated.field ? { field: updated.field } : {})
-    if (sameContent(sub, updated)) return res.status(200).json({ ...view(sub, who.role, catalog), mail: 'none' })
-    if (await overLimit(redis, `${KEY_PREFIX}ratelimit:subchange:${sub.id}`, LIMITS.changesPerDay, 24 * 3600)) {
-      return fail(res, 429, 'rate_limited')
-    }
-    await saveSub(redis, updated)
-    console.log('[subscription] updated', sub.id)
-
-    const today = todayBrussels()
-    const next = nextDates(updated, today, 30).find((d) => isDue(updated, d, catalog)) ?? null
-    const changed = buildSubChanged(updated, next, manageUrl('customer', sub.id))
-    const failure = await send(mail.resend, {
-      from: mail.fromEmail,
-      to: [updated.customer.email],
-      replyTo: bakeryInbox(mail, updated.customer.email),
-      subject: changed.subject,
-      text: changed.text,
-      html: changed.html,
-      tags: [{ name: 'kind', value: 'subscription' }],
-    })
-    if (failure) console.warn('[subscription] change mail failed', failure)
-    return res.status(200).json({ ...view(updated, who.role, catalog), mail: failure ? 'failed' : 'sent' })
-  }
+  if (action === 'update') return fail(res, 409, 'discontinued', { view: view(sub, who.role, catalog) })
 
   if (action === 'end') {
     if (sub.status !== 'active') return res.status(200).json({ ...view(sub, who.role, catalog), mail: 'none' })
