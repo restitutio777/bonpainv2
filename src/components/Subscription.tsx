@@ -77,6 +77,7 @@ const ERRORS: Record<string, string> = {
   products_changed: 'Notre liste de pains vient de changer. Rechargez la page et refaites votre modification.',
   invalid: 'Certaines informations semblent incorrectes. Vérifiez vos choix.',
   forbidden: "Cette action n'est pas possible depuis ce lien.",
+  discontinued: 'Les commandes régulières ne peuvent plus être modifiées : nous les arrêtons. Pour commander, utilisez notre formulaire.',
 }
 
 export default function Subscription() {

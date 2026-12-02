@@ -14,6 +14,7 @@
 
 import type { Redis } from '@upstash/redis'
 import {
+  KEY_PREFIX,
   addDays,
   bakeryInbox,
   earliestPickup,
@@ -32,6 +33,10 @@ import { activeSubs, endSub, isDue, nextDates, saveSub } from './subscriptions.j
 // Resend Free sends 100 mails a day; orders can use up to 80 of them. What is
 // left over is ended at the 05:00 catch-up or the next night.
 const MAX_ENDED_PER_RUN = 30
+// Runs (night, 05:00, next night) a failing customer mail is retried before
+// the regular order is ended without it.
+const MAX_TRIES = 3
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const MARKER_TTL = 30 * 24 * 3600
 
 export type FinalListStatus = 'sent' | 'empty' | 'already-sent' | 'no-sales-day' | 'failed'
@@ -89,16 +94,33 @@ async function finalList(
 
 /**
  * Ends every regular order that is still active and tells the customer, then
- * sends the bakery one summary. A failed customer mail does not keep the order
- * alive: the summary marks it so the bakery can phone instead.
+ * sends the bakery one summary.
+ *
+ * The customer mail goes first: a regular order is only ended once its
+ * customer has been told, so a run cut short never leaves anyone uninformed
+ * (at worst the next run sends the mail again). Mails are spaced out and
+ * retried once, because Resend refuses more than a few requests a second.
+ * If the mail still fails, the order stays active and the next run (05:00,
+ * next night) tries again; after MAX_TRIES runs it is ended anyway and the
+ * summary marks it so the bakery can phone.
  */
-export async function discontinueSubs(redis: Redis, mail: MailConfig, catalog: Catalog, today: string): Promise<MailCount> {
+export async function discontinueSubs(
+  redis: Redis,
+  mail: MailConfig,
+  catalog: Catalog,
+  today: string,
+  opts: { gapMs?: number; retryMs?: number; budgetMs?: number } = {}
+): Promise<MailCount> {
+  const gapMs = opts.gapMs ?? 600
+  const retryMs = opts.retryMs ?? 2000
+  const deadline = Date.now() + (opts.budgetMs ?? 35_000)
   const result = { sent: 0, failed: 0, pending: 0 }
   const subs = await activeSubs(redis)
   const done: Discontinued[] = []
   const earliest = earliestPickup(catalog.leadDays)
+  let first = true
   for (const sub of subs) {
-    if (done.length >= MAX_ENDED_PER_RUN) {
+    if (done.length >= MAX_ENDED_PER_RUN || Date.now() > deadline) {
       result.pending++
       continue
     }
@@ -107,10 +129,10 @@ export async function discontinueSubs(redis: Redis, mail: MailConfig, catalog: C
     for (const d of nextDates(sub, today, 2)) {
       if (d < earliest && isDue(sub, d, catalog) && (await finalListSent(redis, d))) stillPlanned.push(d)
     }
-    await saveSub(redis, endSub(sub, 'bakery'))
-    console.log('[daily] regular order discontinued', sub.id)
-    const notice = buildSubDiscontinued(sub, stillPlanned, catalog.leadDays)
-    const failure = await send(mail.resend, {
+    // The first date that will no longer be prepared (still open for a normal order today).
+    const dropped = nextDates(sub, earliest, 26).find((d) => isDue(sub, d, catalog)) ?? null
+    const notice = buildSubDiscontinued(sub, stillPlanned, dropped, catalog.leadDays)
+    const message = {
       from: mail.fromEmail,
       to: [sub.customer.email],
       replyTo: bakeryInbox(mail, sub.customer.email),
@@ -118,25 +140,44 @@ export async function discontinueSubs(redis: Redis, mail: MailConfig, catalog: C
       text: notice.text,
       html: notice.html,
       tags: [{ name: 'kind', value: 'subscription' }],
-    })
+    }
+    if (!first) await sleep(gapMs)
+    first = false
+    let failure = await send(mail.resend, message)
+    if (failure) {
+      await sleep(retryMs)
+      failure = await send(mail.resend, message)
+    }
     if (failure) {
       console.error('[daily] discontinue mail failed', sub.id, failure)
       result.failed++
+      const triesKey = `${KEY_PREFIX}discontinue:tries:${sub.id}`
+      const tries = await redis.incr(triesKey)
+      await redis.expire(triesKey, MARKER_TTL)
+      if (tries < MAX_TRIES) continue
     } else {
       result.sent++
     }
+    await saveSub(redis, endSub(sub, 'bakery'))
+    console.log('[daily] regular order discontinued', sub.id, failure ? 'without mail' : 'mail sent')
     done.push({ sub, stillPlanned, mailSent: !failure })
   }
   if (done.length > 0) {
     const summary = buildDiscontinuedSummary(done)
-    const failure = await send(mail.resend, {
+    const message = {
       from: mail.fromEmail,
       to: [bakeryInbox(mail, done[0].sub.customer.email)],
       subject: summary.subject,
       text: summary.text,
       html: summary.html,
       tags: [{ name: 'kind', value: 'order' }],
-    })
+    }
+    await sleep(gapMs)
+    let failure = await send(mail.resend, message)
+    if (failure) {
+      await sleep(retryMs)
+      failure = await send(mail.resend, message)
+    }
     // The orders are ended either way; the log keeps who, for the operator.
     if (failure) {
       console.error(

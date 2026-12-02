@@ -5,6 +5,14 @@
   "regions": [
     "fra1"
   ],
+  "functions": {
+    "api/daily.ts": {
+      "maxDuration": 60
+    },
+    "api/keepalive.ts": {
+      "maxDuration": 60
+    }
+  },
   "trailingSlash": false,
   "redirects": [
     {

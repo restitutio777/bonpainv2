@@ -113,24 +113,33 @@ export function buildSubEnded(sub: Subscription, by: 'customer' | 'bakery', stil
 
 /**
  * Regular orders are discontinued: the nightly run ends every one that is
- * still active and tells the customer. `stillPlanned` as in buildSubEnded.
+ * still active and tells the customer. `stillPlanned` as in buildSubEnded;
+ * `dropped` is the first date that is no longer prepared — it is still open
+ * for a normal order on the day this mail goes out.
  */
-export function buildSubDiscontinued(sub: Subscription, stillPlanned: string[], leadDays: number): Mail {
+export function buildSubDiscontinued(sub: Subscription, stillPlanned: string[], dropped: string | null, leadDays: number): Mail {
   const subject = `${SUBJECT_PREFIX}Votre commande régulière du ${sub.weekday} s'arrête`
   const planned = stillPlanned.map(formatDayShort).join(', ')
-  const first = `Nous arrêtons les commandes régulières sur notre site. Votre commande du ${sub.weekday} ne sera donc plus préparée automatiquement.`
+  const first = `Nous arrêtons les commandes régulières sur notre site. Votre commande du ${sub.weekday} ne sera plus préparée automatiquement chaque semaine.`
   const plannedLine = planned
-    ? `La commande du ${planned} était déjà transmise à la boulangerie et reste prévue. Pour l'annuler, appelez-nous au ${BAKERY_PHONE}.`
+    ? `La commande du ${planned} était déjà transmise à la boulangerie : elle reste prévue, vous pouvez venir la chercher comme d'habitude. Pour l'annuler, appelez-nous au ${BAKERY_PHONE}.`
     : null
-  const next = `Pour la suite, il suffit de commander sur ${siteUrl()} au moins ${leadDays} jours avant le retrait, ou de nous appeler au ${BAKERY_PHONE}.`
+  const droppedLine = dropped
+    ? `À partir du ${formatDayShort(dropped)}, plus rien n'est préparé automatiquement pour vous. Si vous voulez du pain ce jour-là, commandez-le sur notre site (c'est encore possible aujourd'hui) ou appelez-nous.`
+    : null
+  const next = `Pour la suite, il suffit de commander à chaque fois sur ${siteUrl()}, au moins ${leadDays} jours avant le retrait, ou de nous appeler au ${BAKERY_PHONE}. Vous n'avez rien d'autre à faire.`
   const text = [
     `Bonjour ${sub.customer.prenom},`,
     ``,
     first,
-    plannedLine,
     ``,
+    plannedLine,
+    plannedLine ? `` : null,
+    droppedLine,
+    droppedLine ? `` : null,
     next,
     ``,
+    `Une question ? Répondez simplement à cet e-mail.`,
     `Merci pour votre fidélité, et à bientôt à l'atelier !`,
     ``,
     `Benjamin & Nadia`,
@@ -142,7 +151,9 @@ export function buildSubDiscontinued(sub: Subscription, stillPlanned: string[], 
       <p>Bonjour ${escapeHtml(sub.customer.prenom)},</p>
       <p>${escapeHtml(first)}</p>
       ${plannedLine ? `<p><strong>${escapeHtml(plannedLine)}</strong></p>` : ''}
-      <p>Pour la suite, il suffit de commander sur <a href="${escapeHtml(siteUrl())}" style="color: #6E4D32;">notre site</a> au moins ${leadDays} jours avant le retrait, ou de nous appeler au ${PHONE_HTML}.</p>
+      ${droppedLine ? `<p><strong>${escapeHtml(droppedLine)}</strong></p>` : ''}
+      <p>Pour la suite, il suffit de commander à chaque fois sur <a href="${escapeHtml(siteUrl())}" style="color: #6E4D32;">notre site</a>, au moins ${leadDays} jours avant le retrait, ou de nous appeler au ${PHONE_HTML}. Vous n'avez rien d'autre à faire.</p>
+      ${MUTED('Une question ? Répondez simplement à cet e-mail.')}
       <p>Merci pour votre fidélité, et à bientôt à l'atelier !</p>
       <p>Benjamin &amp; Nadia</p>
   `)
