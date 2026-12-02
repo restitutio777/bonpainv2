@@ -8,8 +8,8 @@
 //
 // Scheduled in vercel.json (crons). Vercel Hobby runs daily crons.
 //
-// It also repeats the nightly run of api/daily.ts (final lists, vacation
-// notices). That run is idempotent, so this only sends what the night missed.
+// It also repeats the nightly run of api/daily.ts (final lists, end of the
+// regular orders). That run is idempotent, so this only sends what the night missed.
 
 import { Redis } from '@upstash/redis'
 import { runDaily } from '../server/daily.js'

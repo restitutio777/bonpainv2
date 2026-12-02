@@ -1,43 +1,42 @@
 // Once a day, just after midnight in Belgium (api/daily.ts, cron 23:00 UTC,
 // Vercel Hobby fires within that hour):
 //
-//   1. Final list for each pickup day that has just closed for orders. Until
-//      now the bakery only got a list when a new order came in, so a day with
-//      only regular orders would never be announced.
-//   2. Reminders: every regular order due in `leadDays` days gets one email.
-//      That day is the last one on which the customer can still skip the week
-//      with the personal link, so the reminder is also the last call.
-//   3. Vacation notices: when the vacation banner is active, every regular
-//      order it suspends gets one email, once per closure.
+//   1. Final list for each pickup day that has just closed for orders.
+//   2. Regular orders were discontinued on 2026-12-02 at the bakery's request
+//      (customers forgot them or changed them on the day). Every regular order
+//      still active is ended here, the customer gets one email, and the bakery
+//      one summary with names and contacts. Dates already on a final list
+//      still happen and the email says so. Runs after step 1, so a list sent
+//      tonight still has them. Once none is left this step does nothing.
 //
-// Both steps are idempotent (Redis markers), so api/keepalive.ts runs them
-// again at 05:00 UTC to catch up on a failed or skipped night.
+// Both steps are idempotent, so api/keepalive.ts runs them again at 05:00 UTC
+// to catch up on a failed or skipped night.
 
 import type { Redis } from '@upstash/redis'
 import {
   KEY_PREFIX,
   addDays,
   bakeryInbox,
-  hashed,
-  linkSecretConfigured,
+  earliestPickup,
   mailFromEnv,
-  manageUrl,
   redisFromEnv,
   send,
   todayBrussels,
   weekdayOf,
   type MailConfig,
 } from './common.js'
-import { closedForVacation, fetchCatalog, isSalesDay, type Catalog } from './catalog.js'
-import { buildBakerDigest, dayEntries, finalListKey } from './day.js'
-import { buildSubReminder, buildVacationNotice } from './mails.js'
-import { activeSubs, isDue, itemsOn, nextDates, type Subscription } from './subscriptions.js'
+import { fetchCatalog, isSalesDay, type Catalog } from './catalog.js'
+import { buildBakerDigest, dayEntries, finalListKey, finalListSent } from './day.js'
+import { buildDiscontinuedSummary, buildSubDiscontinued, type Discontinued } from './mails.js'
+import { activeSubs, endSub, isDue, nextDates, saveSub } from './subscriptions.js'
 
-// Resend Free sends 100 mails a day; orders can use up to 80 of them.
-const MAX_NOTICES_PER_RUN = 30
-// Reminders are capped too; what is left over goes out at the 05:00 catch-up,
-// still a full day before the pickup.
-const MAX_REMINDERS_PER_RUN = 30
+// Resend Free sends 100 mails a day; orders can use up to 80 of them. What is
+// left over is ended at the 05:00 catch-up or the next night.
+const MAX_ENDED_PER_RUN = 30
+// Runs (night, 05:00, next night) a failing customer mail is retried before
+// the regular order is ended without it.
+const MAX_TRIES = 3
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const MARKER_TTL = 30 * 24 * 3600
 
 export type FinalListStatus = 'sent' | 'empty' | 'already-sent' | 'no-sales-day' | 'failed'
@@ -45,8 +44,8 @@ export type MailCount = { sent: number; failed: number; pending: number }
 export type DailyReport = {
   today?: string
   finalLists: { date: string; status: FinalListStatus; orders?: number }[]
-  reminders: MailCount & { date?: string }
-  notices: MailCount
+  /** Regular orders ended tonight (see step 2 above). */
+  discontinued: MailCount
   error?: string
 }
 
@@ -94,104 +93,46 @@ async function finalList(
 }
 
 /**
- * The pickup day a reminder goes out for: the last day the customer can still
- * skip the week himself (a change counts for pickups at least `leadDays` away).
+ * Ends every regular order that is still active and tells the customer, then
+ * sends the bakery one summary.
+ *
+ * The customer mail goes first: a regular order is only ended once its
+ * customer has been told, so a run cut short never leaves anyone uninformed
+ * (at worst the next run sends the mail again). Mails are spaced out and
+ * retried once, because Resend refuses more than a few requests a second.
+ * If the mail still fails, the order stays active and the next run (05:00,
+ * next night) tries again; after MAX_TRIES runs it is ended anyway and the
+ * summary marks it so the bakery can phone.
  */
-export function reminderDate(today: string, leadDays: number): string {
-  return addDays(today, Math.max(leadDays, 1))
-}
-
-/** One reminder per regular order due on `date`, once (Redis marker per date). Exported for the local harness. */
-export async function reminders(
+export async function discontinueSubs(
   redis: Redis,
   mail: MailConfig,
   catalog: Catalog,
-  date: string,
-  force: boolean
+  today: string,
+  opts: { gapMs?: number; retryMs?: number; budgetMs?: number } = {}
 ): Promise<MailCount> {
+  const gapMs = opts.gapMs ?? 600
+  const retryMs = opts.retryMs ?? 2000
+  const deadline = Date.now() + (opts.budgetMs ?? 35_000)
   const result = { sent: 0, failed: 0, pending: 0 }
-  if (!linkSecretConfigured()) {
-    console.error('[daily] SUBSCRIPTION_SECRET missing, reminders not sent')
-    return result
-  }
-  const key = `${KEY_PREFIX}remind:${date}`
-  for (const sub of await activeSubs(redis)) {
-    if (!isDue(sub, date, catalog)) continue
-    if (!force && (await redis.sismember(key, sub.id))) continue
-    if (result.sent + result.failed >= MAX_REMINDERS_PER_RUN) {
-      result.pending++
-      continue
-    }
-    const reminder = buildSubReminder(sub, date, itemsOn(sub, date, catalog), manageUrl('customer', sub.id))
-    const failure = await send(mail.resend, {
-      from: mail.fromEmail,
-      to: [sub.customer.email],
-      replyTo: bakeryInbox(mail, sub.customer.email),
-      subject: reminder.subject,
-      text: reminder.text,
-      html: reminder.html,
-      tags: [{ name: 'kind', value: 'subscription' }],
-    })
-    if (failure) {
-      console.error('[daily] reminder failed', sub.id, date, failure)
-      result.failed++
-      continue
-    }
-    await redis.sadd(key, sub.id)
-    await redis.expire(key, MARKER_TTL)
-    result.sent++
-  }
-  return result
-}
-
-/** Dates the closure takes from this regular order (from today on), and when it resumes. */
-export function vacationImpact(
-  sub: Subscription,
-  catalog: Catalog,
-  today: string
-): { affected: boolean; dates: string[]; resume: string | null } {
-  const v = catalog.vacation
-  if (!v || !v.isActive || !isSalesDay(catalog, sub.weekday)) return { affected: false, dates: [], resume: null }
-  if (!v.endDate) {
-    // Open-ended closure: every date is off while the banner stays active.
-    return { affected: true, dates: [], resume: null }
-  }
-  if (v.endDate < today) return { affected: false, dates: [], resume: null }
-  const from = v.startDate && v.startDate > today ? v.startDate : today
-  const dates = nextDates(sub, from, 60).filter(
-    (d) => d <= v.endDate! && closedForVacation(v, d) && !sub.skipDates.includes(d)
-  )
-  const resume = nextDates(sub, addDays(v.endDate, 1), 26).find((d) => !sub.skipDates.includes(d)) ?? null
-  return { affected: dates.length > 0, dates, resume }
-}
-
-async function vacationNotices(
-  redis: Redis,
-  mail: MailConfig,
-  catalog: Catalog,
-  today: string
-): Promise<DailyReport['notices']> {
-  const result = { sent: 0, failed: 0, pending: 0 }
-  const v = catalog.vacation
-  if (!v || !v.isActive || (v.endDate && v.endDate < today)) return result
-  if (!linkSecretConfigured()) {
-    console.error('[daily] SUBSCRIPTION_SECRET missing, vacation notices not sent')
-    return result
-  }
-
-  // One notice per closure: the dates identify it (the message alone when there are none).
-  const key = `${KEY_PREFIX}vacnotice:${hashed(v.startDate || v.endDate ? `${v.startDate}|${v.endDate}` : `msg|${v.messageFr}`)}`
   const subs = await activeSubs(redis)
+  const done: Discontinued[] = []
+  const earliest = earliestPickup(catalog.leadDays)
+  let first = true
   for (const sub of subs) {
-    const impact = vacationImpact(sub, catalog, today)
-    if (!impact.affected) continue
-    if (await redis.sismember(key, sub.id)) continue
-    if (result.sent + result.failed >= MAX_NOTICES_PER_RUN) {
+    if (done.length >= MAX_ENDED_PER_RUN || Date.now() > deadline) {
       result.pending++
       continue
     }
-    const notice = buildVacationNotice(sub, v, impact.dates, impact.resume, manageUrl('customer', sub.id))
-    const failure = await send(mail.resend, {
+    // Dates past the order deadline whose final list the bakery has: they still happen.
+    const stillPlanned: string[] = []
+    for (const d of nextDates(sub, today, 2)) {
+      if (d < earliest && isDue(sub, d, catalog) && (await finalListSent(redis, d))) stillPlanned.push(d)
+    }
+    // The first date that will no longer be prepared (still open for a normal order today).
+    const dropped = nextDates(sub, earliest, 26).find((d) => isDue(sub, d, catalog)) ?? null
+    const notice = buildSubDiscontinued(sub, stillPlanned, dropped, catalog.leadDays)
+    const message = {
       from: mail.fromEmail,
       to: [sub.customer.email],
       replyTo: bakeryInbox(mail, sub.customer.email),
@@ -199,15 +140,52 @@ async function vacationNotices(
       text: notice.text,
       html: notice.html,
       tags: [{ name: 'kind', value: 'subscription' }],
-    })
-    if (failure) {
-      console.error('[daily] vacation notice failed', sub.id, failure)
-      result.failed++
-      continue
     }
-    await redis.sadd(key, sub.id)
-    await redis.expire(key, 400 * 24 * 3600)
-    result.sent++
+    if (!first) await sleep(gapMs)
+    first = false
+    let failure = await send(mail.resend, message)
+    if (failure) {
+      await sleep(retryMs)
+      failure = await send(mail.resend, message)
+    }
+    if (failure) {
+      console.error('[daily] discontinue mail failed', sub.id, failure)
+      result.failed++
+      const triesKey = `${KEY_PREFIX}discontinue:tries:${sub.id}`
+      const tries = await redis.incr(triesKey)
+      await redis.expire(triesKey, MARKER_TTL)
+      if (tries < MAX_TRIES) continue
+    } else {
+      result.sent++
+    }
+    await saveSub(redis, endSub(sub, 'bakery'))
+    console.log('[daily] regular order discontinued', sub.id, failure ? 'without mail' : 'mail sent')
+    done.push({ sub, stillPlanned, mailSent: !failure })
+  }
+  if (done.length > 0) {
+    const summary = buildDiscontinuedSummary(done)
+    const message = {
+      from: mail.fromEmail,
+      to: [bakeryInbox(mail, done[0].sub.customer.email)],
+      subject: summary.subject,
+      text: summary.text,
+      html: summary.html,
+      tags: [{ name: 'kind', value: 'order' }],
+    }
+    await sleep(gapMs)
+    let failure = await send(mail.resend, message)
+    if (failure) {
+      await sleep(retryMs)
+      failure = await send(mail.resend, message)
+    }
+    // The orders are ended either way; the log keeps who, for the operator.
+    if (failure) {
+      console.error(
+        '[daily] discontinue summary failed',
+        failure,
+        JSON.stringify(done.map((d) => ({ id: d.sub.id, email: d.sub.customer.email, mail: d.mailSent })))
+      )
+    }
   }
   return result
 }
@@ -215,8 +193,7 @@ async function vacationNotices(
 export async function runDaily(opts: { onlyDate?: string } = {}): Promise<DailyReport> {
   const report: DailyReport = {
     finalLists: [],
-    reminders: { sent: 0, failed: 0, pending: 0 },
-    notices: { sent: 0, failed: 0, pending: 0 },
+    discontinued: { sent: 0, failed: 0, pending: 0 },
   }
   const redis = redisFromEnv()
   const mail = mailFromEnv()
@@ -238,19 +215,15 @@ export async function runDaily(opts: { onlyDate?: string } = {}): Promise<DailyR
       report.finalLists.push({ date, status: 'failed' })
     }
   }
-  const remindFor = opts.onlyDate ?? reminderDate(today, catalog.leadDays)
+  // A final list that failed tonight is retried at 05:00 and must still find
+  // its regular orders: end them only once every list went out.
   try {
-    report.reminders = { ...(await reminders(redis, mail, catalog, remindFor, !!opts.onlyDate)), date: remindFor }
+    if (!report.finalLists.some((f) => f.status === 'failed')) {
+      report.discontinued = await discontinueSubs(redis, mail, catalog, today)
+    }
   } catch (e) {
-    console.error('[daily] reminders error', remindFor, e)
-    report.reminders = { ...report.reminders, date: remindFor }
-    report.error = 'reminders_failed'
-  }
-  try {
-    report.notices = await vacationNotices(redis, mail, catalog, today)
-  } catch (e) {
-    console.error('[daily] vacation notices error', e)
-    report.error = 'notices_failed'
+    console.error('[daily] discontinue error', e)
+    report.error = 'discontinue_failed'
   }
   if (report.finalLists.some((f) => f.status === 'failed')) report.error = report.error ?? 'final_list_failed'
   return report

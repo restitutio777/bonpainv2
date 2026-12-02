@@ -1,7 +1,6 @@
-// Emails to customers: order confirmation and everything about regular orders.
-// Plain words, the pickup day in every subject (a bounce notice only carries
-// the subject, see api/resend-webhook.ts), and the personal link wherever the
-// customer might want to act.
+// Emails to customers: order confirmation, and the end of regular orders
+// (discontinued 2026-12-02). Plain words, the pickup day in every subject (a
+// bounce notice only carries the subject, see api/resend-webhook.ts).
 
 import {
   BAKERY_ADDRESS,
@@ -11,15 +10,13 @@ import {
   escapeHtml,
   formatDayShort,
   formatPickupDate,
-  formatPrice,
   formatTotal,
   hasByWeightLine,
   hasInStoreLine,
   siteUrl,
 } from './common.js'
 import type { OrderPayload } from './day.js'
-import type { PricedItem, Subscription } from './subscriptions.js'
-import type { Vacation } from './catalog.js'
+import type { Subscription } from './subscriptions.js'
 
 type Mail = { subject: string; text: string; html: string }
 
@@ -27,38 +24,13 @@ const SIGNATURE_TEXT = (jour: string) => [`À ${jour},`, `Benjamin & Nadia`]
 const SIGNATURE_HTML = (jour: string) => `<p>À ${escapeHtml(jour)},<br>Benjamin &amp; Nadia</p>`
 const WRAP = (inner: string) =>
   `<div style="font-family: -apple-system, system-ui, sans-serif; color: #2D1F14; max-width: 560px; line-height: 1.6;">${inner}</div>`
-const BUTTON = (url: string, label: string) =>
-  `<p><a href="${escapeHtml(url)}" style="display: inline-block; background: #A67C52; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-weight: 600;">${escapeHtml(label)}</a></p>`
 const MUTED = (s: string) => `<p style="color: #6E4D32; font-size: 14px;">${s}</p>`
 const PHONE_HTML = `<a href="tel:+32493210925">${BAKERY_PHONE}</a>`
 
-const itemsList = (sub: Subscription) => sub.items.map((i) => `${i.qty}× ${i.name}`)
-
-export type RegularInfo = { firstDate: string; url: string; leadDays: number }
-
-export function buildCustomerConfirmation(order: OrderPayload, regular?: RegularInfo): Mail {
+export function buildCustomerConfirmation(order: OrderPayload): Mail {
   const { customer, pickup, items, total } = order
   const dateFr = formatPickupDate(pickup.date)
   const subject = `${SUBJECT_PREFIX}Votre commande chez Bon Pain Fait Main — retrait ${capitalize(pickup.jour)} ${dateFr}`
-  const cgv = `${siteUrl()}/cgv`
-
-  const regularText = regular
-    ? [
-        ``,
-        `COMMANDE RÉGULIÈRE`,
-        `Cette commande sera préparée chaque ${pickup.jour}, jusqu'à ce que vous l'arrêtiez.`,
-        `Prochain retrait : ${formatDayShort(regular.firstDate)}.`,
-        `Vous pouvez à tout moment changer les quantités, sauter une semaine ou arrêter,`,
-        `au plus tard ${regular.leadDays} jours avant le retrait, avec votre lien personnel :`,
-        regular.url,
-        `Avant chaque retrait, un rappel par e-mail vous dit ce qui est prévu et jusqu'à quand`,
-        `vous pouvez encore sauter la semaine. Une commande qui n'est pas annulée dans ce délai`,
-        `et qui n'est pas retirée reste due, et se paie à votre passage suivant.`,
-        `Gardez cet e-mail : ce lien est votre accès. Pendant les congés de la boulangerie,`,
-        `votre commande est suspendue automatiquement et nous vous prévenons par e-mail.`,
-        `Conditions : ${cgv} (article 8).`,
-      ]
-    : []
 
   const text = [
     `Bonjour ${customer.prenom},`,
@@ -72,24 +44,11 @@ export function buildCustomerConfirmation(order: OrderPayload, regular?: Regular
     items,
     ``,
     `Total : ${formatTotal(total, hasByWeightLine(items), hasInStoreLine(items))}`,
-    ...regularText,
     ``,
     `Pour modifier ou annuler, répondez simplement à cet email ou appelez le ${BAKERY_PHONE}.`,
     ``,
     ...SIGNATURE_TEXT(pickup.jour),
   ].join('\n')
-
-  const regularHtml = regular
-    ? `
-      <div style="background: #F0E8DD; border-radius: 8px; padding: 14px 18px; margin: 20px 0;">
-        <p style="margin: 0 0 8px;"><strong>Commande régulière</strong></p>
-        <p style="margin: 0 0 8px;">Cette commande sera préparée <strong>chaque ${escapeHtml(pickup.jour)}</strong>, jusqu'à ce que vous l'arrêtiez. Prochain retrait : ${escapeHtml(formatDayShort(regular.firstDate))}.</p>
-        <p style="margin: 0 0 8px;">Vous pouvez à tout moment changer les quantités, sauter une semaine ou arrêter, au plus tard ${regular.leadDays} jours avant le retrait.</p>
-        <p style="margin: 0 0 8px;">Avant chaque retrait, un rappel par e-mail vous dit ce qui est prévu et jusqu'à quand vous pouvez encore sauter la semaine. Une commande qui n'est pas annulée dans ce délai et qui n'est pas retirée reste due, et se paie à votre passage suivant.</p>
-        ${BUTTON(regular.url, 'Gérer ma commande régulière')}
-        <p style="margin: 0; color: #6E4D32; font-size: 13px;">Gardez cet e-mail : ce lien est votre accès. Pendant les congés de la boulangerie, votre commande est suspendue automatiquement et nous vous prévenons par e-mail. <a href="${escapeHtml(cgv)}" style="color: #6E4D32;">Conditions (article 8)</a></p>
-      </div>`
-    : ''
 
   const html = WRAP(`
       <p>Bonjour ${escapeHtml(customer.prenom)},</p>
@@ -105,49 +64,10 @@ export function buildCustomerConfirmation(order: OrderPayload, regular?: Regular
         .map((l) => `<li style="margin: 4px 0;">${escapeHtml(l)}</li>`)
         .join('')}</ul>
       <p><strong>Total : ${escapeHtml(formatTotal(total, hasByWeightLine(items), hasInStoreLine(items)))}</strong></p>
-      ${regularHtml}
       ${MUTED(`Pour modifier ou annuler, répondez simplement à cet email ou appelez le ${PHONE_HTML}.`)}
       ${SIGNATURE_HTML(pickup.jour)}
   `)
 
-  return { subject, text, html }
-}
-
-/** After the customer changed items, weeks off or the remark. */
-export function buildSubChanged(sub: Subscription, next: string | null, url: string): Mail {
-  const subject = `${SUBJECT_PREFIX}Votre commande régulière du ${sub.weekday} est modifiée`
-  const skips = sub.skipDates.filter((d) => !next || d >= next).map(formatDayShort)
-  const text = [
-    `Bonjour ${sub.customer.prenom},`,
-    ``,
-    `Votre commande régulière est enregistrée telle que vous l'avez modifiée :`,
-    ``,
-    `Chaque ${sub.weekday} :`,
-    ...itemsList(sub).map((l) => `  ${l}`),
-    sub.remarques ? `Remarque : ${sub.remarques}` : null,
-    skips.length ? `Pas de retrait : ${skips.join(', ')}` : null,
-    next ? `Prochain retrait : ${formatDayShort(next)}` : null,
-    ``,
-    `Gérer votre commande régulière : ${url}`,
-    ``,
-    ...SIGNATURE_TEXT(sub.weekday),
-  ]
-    .filter((l) => l !== null)
-    .join('\n')
-
-  const html = WRAP(`
-      <p>Bonjour ${escapeHtml(sub.customer.prenom)},</p>
-      <p>Votre commande régulière est enregistrée telle que vous l'avez modifiée.</p>
-      <p><strong>Chaque ${escapeHtml(sub.weekday)}</strong></p>
-      <ul style="padding-left: 1.2em;">${itemsList(sub)
-        .map((l) => `<li style="margin: 4px 0;">${escapeHtml(l)}</li>`)
-        .join('')}</ul>
-      ${sub.remarques ? `<p>Remarque : ${escapeHtml(sub.remarques)}</p>` : ''}
-      ${skips.length ? `<p>Pas de retrait : ${escapeHtml(skips.join(', '))}</p>` : ''}
-      ${next ? `<p>Prochain retrait : <strong>${escapeHtml(formatDayShort(next))}</strong></p>` : ''}
-      ${BUTTON(url, 'Gérer ma commande régulière')}
-      ${SIGNATURE_HTML(sub.weekday)}
-  `)
   return { subject, text, html }
 }
 
@@ -192,108 +112,35 @@ export function buildSubEnded(sub: Subscription, by: 'customer' | 'bakery', stil
 }
 
 /**
- * Reminder before a regular pickup, sent by the nightly cron `leadDays` days
- * ahead — the last day the customer can still skip the week with the personal
- * link, because a change only counts for pickups that far away (CGV art. 8).
- * Later than that only a phone call helps, so the mail says both.
+ * Regular orders are discontinued: the nightly run ends every one that is
+ * still active and tells the customer. `stillPlanned` as in buildSubEnded;
+ * `dropped` is the first date that is no longer prepared — it is still open
+ * for a normal order on the day this mail goes out.
  */
-export function buildSubReminder(
-  sub: Subscription,
-  date: string,
-  priced: { items: PricedItem[]; unavailable: string[]; total: number | null },
-  url: string
-): Mail {
-  const day = formatDayShort(date)
-  const subject = `${SUBJECT_PREFIX}Rappel : votre commande régulière — retrait ${day}`
-  const lines = priced.items.map(
-    (i) => `${i.qty}× ${i.name} — ${i.inStore ? 'prix en magasin' : formatPrice(i.amount ?? 0)}`
-  )
-  const byWeight = priced.items.some((i) => i.byWeight)
-  const inStore = priced.items.some((i) => i.inStore)
-  const totalLine = priced.total === null ? null : `Total : ${formatTotal(priced.total, byWeight, inStore)}`
-  const unavailableLine = priced.unavailable.length
-    ? `Pas préparé ce jour-là : ${priced.unavailable.join(', ')}. Le reste de la commande est maintenu.`
+export function buildSubDiscontinued(sub: Subscription, stillPlanned: string[], dropped: string | null, leadDays: number): Mail {
+  const subject = `${SUBJECT_PREFIX}Votre commande régulière du ${sub.weekday} s'arrête`
+  const planned = stillPlanned.map(formatDayShort).join(', ')
+  const first = `Nous arrêtons les commandes régulières sur notre site. Votre commande du ${sub.weekday} ne sera plus préparée automatiquement chaque semaine.`
+  const plannedLine = planned
+    ? `La commande du ${planned} était déjà transmise à la boulangerie : elle reste prévue, vous pouvez venir la chercher comme d'habitude. Pour l'annuler, appelez-nous au ${BAKERY_PHONE}.`
     : null
-  const deadline = `Vous ne pouvez pas venir ? Sautez cette semaine avec votre lien personnel, aujourd'hui encore : demain votre commande part au fournil. Ensuite, appelez-nous au ${BAKERY_PHONE}, au plus tard 24 heures avant le jour du retrait (CGV art. 7). Une commande qui n'est pas annulée dans ces délais et qui n'est pas retirée reste due, et se paie à votre passage suivant.`
-
+  const droppedLine = dropped
+    ? `À partir du ${formatDayShort(dropped)}, plus rien n'est préparé automatiquement pour vous. Si vous voulez du pain ce jour-là, commandez-le sur notre site (c'est encore possible aujourd'hui) ou appelez-nous.`
+    : null
+  const next = `Pour la suite, il suffit de commander à chaque fois sur ${siteUrl()}, au moins ${leadDays} jours avant le retrait, ou de nous appeler au ${BAKERY_PHONE}. Vous n'avez rien d'autre à faire.`
   const text = [
     `Bonjour ${sub.customer.prenom},`,
     ``,
-    `Petit rappel : votre commande régulière est prévue ${day}.`,
+    first,
     ``,
-    ...lines.map((l) => `  ${l}`),
-    totalLine,
-    sub.remarques ? `Remarque : ${sub.remarques}` : null,
-    unavailableLine,
+    plannedLine,
+    plannedLine ? `` : null,
+    droppedLine,
+    droppedLine ? `` : null,
+    next,
     ``,
-    `Retrait : ${capitalize(day)}, ${BAKERY_ADDRESS}`,
-    `Paiement sur place.`,
-    ``,
-    deadline,
-    url,
-    ``,
-    ...SIGNATURE_TEXT(sub.weekday),
-  ]
-    .filter((l) => l !== null)
-    .join('\n')
-
-  const html = WRAP(`
-      <p>Bonjour ${escapeHtml(sub.customer.prenom)},</p>
-      <p>Petit rappel : votre commande régulière est prévue <strong>${escapeHtml(day)}</strong>.</p>
-      <ul style="padding-left: 1.2em;">${lines
-        .map((l) => `<li style="margin: 4px 0;">${escapeHtml(l)}</li>`)
-        .join('')}</ul>
-      ${totalLine ? `<p><strong>${escapeHtml(totalLine)}</strong></p>` : ''}
-      ${sub.remarques ? `<p>Remarque : ${escapeHtml(sub.remarques)}</p>` : ''}
-      ${unavailableLine ? MUTED(escapeHtml(unavailableLine)) : ''}
-      <p>
-        <strong>Retrait</strong><br>
-        ${escapeHtml(capitalize(day))}<br>
-        <span style="color: #6E4D32;">${escapeHtml(BAKERY_ADDRESS)} — paiement sur place</span>
-      </p>
-      <p>${escapeHtml(deadline)}</p>
-      ${BUTTON(url, 'Sauter cette semaine')}
-      ${SIGNATURE_HTML(sub.weekday)}
-  `)
-  return { subject, text, html }
-}
-
-/** Sent once per closure to every regular order it affects. */
-export function buildVacationNotice(
-  sub: Subscription,
-  vacation: Vacation,
-  dates: string[],
-  resume: string | null,
-  url: string
-): Mail {
-  const subject = `${SUBJECT_PREFIX}Congés : votre commande régulière du ${sub.weekday} est suspendue`
-  const period =
-    vacation.startDate && vacation.endDate
-      ? `du ${formatPickupDate(vacation.startDate)} au ${formatPickupDate(vacation.endDate)}`
-      : vacation.endDate
-        ? `jusqu'au ${formatPickupDate(vacation.endDate)}`
-        : vacation.startDate
-          ? `à partir du ${formatPickupDate(vacation.startDate)}`
-          : null
-  const closed = period ? `La boulangerie est fermée ${period}.` : `La boulangerie ferme pour congés.`
-  const message = vacation.messageFr ? `« ${vacation.messageFr} »` : null
-  const skipped = dates.length
-    ? `Votre commande régulière n'est donc pas préparée le ${dates.map(formatDayShort).join(', ')}.`
-    : `Votre commande régulière du ${sub.weekday} est suspendue pendant la fermeture.`
-  const resumeLine = resume
-    ? `Elle reprend automatiquement le ${formatDayShort(resume)}. Vous n'avez rien à faire.`
-    : `Elle reprend automatiquement après la fermeture. Vous n'avez rien à faire.`
-
-  const text = [
-    `Bonjour ${sub.customer.prenom},`,
-    ``,
-    closed,
-    message,
-    ``,
-    skipped,
-    resumeLine,
-    ``,
-    `Gérer votre commande régulière : ${url}`,
+    `Une question ? Répondez simplement à cet e-mail.`,
+    `Merci pour votre fidélité, et à bientôt à l'atelier !`,
     ``,
     `Benjamin & Nadia`,
   ]
@@ -302,11 +149,53 @@ export function buildVacationNotice(
 
   const html = WRAP(`
       <p>Bonjour ${escapeHtml(sub.customer.prenom)},</p>
-      <p><strong>${escapeHtml(closed)}</strong></p>
-      ${message ? `<p style="color: #6E4D32;">${escapeHtml(message)}</p>` : ''}
-      <p>${escapeHtml(skipped)}<br>${escapeHtml(resumeLine)}</p>
-      ${BUTTON(url, 'Gérer ma commande régulière')}
+      <p>${escapeHtml(first)}</p>
+      ${plannedLine ? `<p><strong>${escapeHtml(plannedLine)}</strong></p>` : ''}
+      ${droppedLine ? `<p><strong>${escapeHtml(droppedLine)}</strong></p>` : ''}
+      <p>Pour la suite, il suffit de commander à chaque fois sur <a href="${escapeHtml(siteUrl())}" style="color: #6E4D32;">notre site</a>, au moins ${leadDays} jours avant le retrait, ou de nous appeler au ${PHONE_HTML}. Vous n'avez rien d'autre à faire.</p>
+      ${MUTED('Une question ? Répondez simplement à cet e-mail.')}
+      <p>Merci pour votre fidélité, et à bientôt à l'atelier !</p>
       <p>Benjamin &amp; Nadia</p>
+  `)
+  return { subject, text, html }
+}
+
+export type Discontinued = { sub: Subscription; stillPlanned: string[]; mailSent: boolean }
+
+/** For the bakery: who was told that their regular order stops (one mail per nightly run). */
+export function buildDiscontinuedSummary(list: Discontinued[]): Mail {
+  const n = list.length
+  const subject = `${SUBJECT_PREFIX}Commandes régulières arrêtées — ${n} client${n > 1 ? 's' : ''} prévenu${n > 1 ? 's' : ''}`
+  const failed = list.filter((d) => !d.mailSent).length
+  const who = (d: Discontinued) => `${d.sub.customer.nom} ${d.sub.customer.prenom}`
+  const contact = (d: Discontinued) => [d.sub.customer.email, d.sub.customer.tel].filter(Boolean).join(' · ')
+  const lines = (d: Discontinued) => [
+    `Chaque ${d.sub.weekday} : ${d.sub.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}`,
+    d.stillPlanned.length ? `Reste prévue : ${d.stillPlanned.map(formatDayShort).join(', ')}` : null,
+    d.mailSent ? null : `⚠ E-mail non envoyé : à prévenir par téléphone`,
+  ]
+  const intro = `Les commandes régulières sont arrêtées. Ces clients ont reçu un e-mail : leur commande n'est plus préparée automatiquement, ils peuvent commander sur le site ou par téléphone.`
+  const text = [
+    intro,
+    failed ? `Attention : ${failed} e-mail${failed > 1 ? 's' : ''} n'${failed > 1 ? 'ont' : 'a'} pas pu partir, voir ⚠.` : null,
+    ``,
+    ...list.flatMap((d) => [`${who(d)} — ${contact(d)}`, ...lines(d).filter((l) => l !== null).map((l) => `  ${l}`), ``]),
+  ]
+    .filter((l) => l !== null)
+    .join('\n')
+
+  const html = WRAP(`
+      <p>${escapeHtml(intro)}</p>
+      ${failed ? `<p><strong>Attention : ${failed} e-mail${failed > 1 ? 's' : ''} n'${failed > 1 ? 'ont' : 'a'} pas pu partir, voir ⚠.</strong></p>` : ''}
+      <ul style="padding-left: 1.2em;">${list
+        .map(
+          (d) =>
+            `<li style="margin: 10px 0;"><strong>${escapeHtml(who(d))}</strong> — ${escapeHtml(contact(d))}${lines(d)
+              .filter((l): l is string => l !== null)
+              .map((l) => `<br>${escapeHtml(l)}`)
+              .join('')}</li>`
+        )
+        .join('')}</ul>
   `)
   return { subject, text, html }
 }

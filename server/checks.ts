@@ -62,7 +62,7 @@ export function checkRemarques(v: unknown): Rejection | string | undefined {
 /** Returns a cleaned order (trimmed fields, total recomputed from the lines) or a rejection. */
 export function checkPayload(
   raw: unknown
-): { order: OrderPayload; lines: ItemLine[]; subscribe: boolean } | Rejection {
+): { order: OrderPayload; lines: ItemLine[] } | Rejection {
   const o = raw as (Partial<OrderPayload> & { subscribe?: unknown }) | null
   if (!o || typeof o !== 'object' || !o.customer || !o.pickup) return invalid('payload')
   const c = o.customer
@@ -106,7 +106,8 @@ export function checkPayload(
 
   const total = Math.round(lines.reduce((sum, l) => sum + l.amount, 0) * 100) / 100
 
-  if (o.subscribe !== undefined && typeof o.subscribe !== 'boolean') return invalid('subscribe')
+  // `subscribe` (regular orders, discontinued 2026-12-02) may still come from
+  // a form cached by an installed app: ignored, the order is a normal one.
 
   return {
     order: {
@@ -117,7 +118,6 @@ export function checkPayload(
       total,
     },
     lines,
-    subscribe: o.subscribe === true,
   }
 }
 
