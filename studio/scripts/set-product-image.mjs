@@ -9,6 +9,13 @@
  *   2026-10-12  product-epeautre-sesame, Bild vom Betreiber (Sesamlaib), ersetzt 066
  *   2026-10-12  product-croissant → 182, product-pain-chocolat → 197 (mehrere Stück im Bild, Wunsch Betreiber)
  *   2026-11-15  product-panettone, Bild vom Betreiber (1794x1201), ersetzt panettone.jpg vom 2026-10-11
+ *   2026-12-16  product-panettone, Bild vom Betreiber (im Papierform, 1958x1911), per HTTP-API gesetzt
+ *               mit Hotspot y=0.42 (sonst schneidet der 4:3-Zuschnitt die Kuppel ab; dieses Skript
+ *               setzt den Hotspot zurück). Neues Asset image-ba6f0ad0…-1958x1911-jpg.
+ *               Rückweg: altes Asset image-2aaebb098d4aebad9eb21ededf46ea6c1764e8d6-1794x1201-jpg liegt
+ *               weiter in Sanity, nur `_ref` zurücksetzen und Hotspot löschen, alter Alt-Text:
+ *               "Panettone doré sorti du moule, posé sur du papier cuisson, croûte entaillée en croix et raisins caramélisés"
+ *               Kopie lokal: ~/Desktop/Sanity-Websites/_backups/bonpain-produktbilder/
  */
 import { createReadStream } from 'node:fs'
 import { basename } from 'node:path'
