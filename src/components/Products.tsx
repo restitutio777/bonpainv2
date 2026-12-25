@@ -94,9 +94,9 @@ export default function Products({ onOpenModal }: ProductsProps) {
           {products.map((product, i) => {
             const status = getProductStatus(product)
             const unavailable = !status.available
-            // The red out-of-season label explains a disabled order button. Products
-            // not sold through the form (Panettone) have no button: photo stays clean.
-            const showBadge = status.kind !== 'unavailable' || product.orderInForm !== false
+            // Seasonal products not sold through the form (Panettone) get no label at
+            // all, in or out of season: the photo stays clean.
+            const showBadge = !(product.isSeasonal && product.orderInForm === false)
             return (
             <div
               key={product._id}
