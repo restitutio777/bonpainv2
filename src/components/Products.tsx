@@ -94,6 +94,9 @@ export default function Products({ onOpenModal }: ProductsProps) {
           {products.map((product, i) => {
             const status = getProductStatus(product)
             const unavailable = !status.available
+            // The red out-of-season label explains a disabled order button. Products
+            // not sold through the form (Panettone) have no button: photo stays clean.
+            const showBadge = status.kind !== 'unavailable' || product.orderInForm !== false
             return (
             <div
               key={product._id}
@@ -139,7 +142,7 @@ export default function Products({ onOpenModal }: ProductsProps) {
                   className="w-full h-full object-cover transition-transform duration-700"
                   style={{ transform: `scale(${IMG_ZOOM})` }}
                 />
-                {status.badge && (
+                {showBadge && status.badge && (
                   <div
                     className={`absolute px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wide whitespace-nowrap ${
                       status.kind === 'unavailable'
