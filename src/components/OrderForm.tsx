@@ -41,6 +41,8 @@ function orderErrorMessage(status: number, data: OrderError | null, phone: strin
         : 'Certaines informations semblent incorrectes. Merci de vérifier le formulaire.'
     case 'too_soon':
       return `Merci de prévoir au moins ${data.leadDays ?? 2} jours entre la commande et le retrait. Choisissez une date plus tardive ou appelez-nous au ${phone}.`
+    case 'closed_day':
+      return 'La boulangerie est fermée ce jour-là. Choisissez une autre date de retrait.'
     case 'products_changed':
       return 'Notre liste de pains vient de changer. Rechargez la page et refaites votre commande.'
     case 'rate_limited':

@@ -1,9 +1,11 @@
 import type { SanityProduct, ScheduleDay, VacationBanner } from '../types'
+import { CLOSED_DATES } from '../../server/closed-dates'
 import { dayIndex, formatTimeFr, openDays } from './schedule'
 
 // Pickup dates the order form offers. Mirrors the server (server/common.ts,
 // server/catalog.ts): lead time counted from today in Brussels, open weekdays
-// from the studio schedule, dated holidays closed.
+// from the studio schedule, dated holidays and
+// single closed days (server/closed-dates.ts) left out.
 
 export interface PickupDate {
   /** YYYY-MM-DD */
@@ -66,7 +68,7 @@ export function upcomingPickupDates(
   for (let n = 0; n < days; n++) {
     const date = addDays(first, n)
     const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
-    if (!open.has(weekday) || closedForVacation(vacation, date)) continue
+    if (!open.has(weekday) || CLOSED_DATES.includes(date) || closedForVacation(vacation, date)) continue
     const s = open.get(weekday)
     out.push({
       date,
