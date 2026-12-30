@@ -1,8 +1,8 @@
-import { Plus, Calendar } from 'lucide-react'
+import { Plus, Calendar, ArrowDown } from 'lucide-react'
 import { useScrollAnimation } from '../hooks/useScrollAnimation'
 import { useSanity } from '../context/SanityContext'
 import { useCart } from '../context/CartContext'
-import { getProductStatus, isByWeight, portionOf, unitPrice } from '../lib/productStatus'
+import { getProductStatus, isByWeight, isSeasonHighlight, portionOf, unitPrice } from '../lib/productStatus'
 import { urlFor } from '../lib/sanity'
 import fallbackImg from '../assets/mood/baguettes-800.webp'
 import type { SanityImageSource } from '@sanity/image-url'
@@ -51,6 +51,8 @@ export default function Products({ onOpenModal }: ProductsProps) {
     content?.saturdayNotice ||
     'Chaque jour de vente, nous ajoutons un petit choix de viennoiseries faites maison — croissants et pains au chocolat sur commande.'
 
+  const highlight = products.find((p) => isSeasonHighlight(p))
+
   return (
     <section
       id="products"
@@ -88,6 +90,23 @@ export default function Products({ onOpenModal }: ProductsProps) {
           >
             {subtitle}
           </p>
+          {highlight && (
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById(highlight._id)
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }
+              className="inline-flex items-center gap-2 mt-6 px-5 py-2.5 rounded-full text-base"
+              style={{ background: 'white', border: '1px solid #A67C52', color: '#6E4D32' }}
+            >
+              <span>
+                En ce moment&nbsp;: <strong className="font-semibold">{highlight.name}</strong>
+              </span>
+              <ArrowDown size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
@@ -97,13 +116,16 @@ export default function Products({ onOpenModal }: ProductsProps) {
             // Seasonal products not sold through the form (Panettone) get no label at
             // all, in or out of season: the photo stays clean.
             const showBadge = !(product.isSeasonal && product.orderInForm === false)
+            const highlighted = isSeasonHighlight(product)
             return (
             <div
               key={product._id}
+              id={product._id}
               className={`animate-on-scroll bg-white rounded-xl overflow-hidden group transition-all duration-400 flex flex-col ${product.hasModal ? 'cursor-pointer' : ''}`}
               style={{
                 transitionDelay: `${(i % 3) * 0.1}s`,
                 boxShadow: '0 1px 3px rgba(45,31,20,0.06)',
+                outline: highlighted ? '2px solid #A67C52' : undefined,
               }}
               onClick={() => {
                 if (product.hasModal) onOpenModal(product._id)
@@ -153,7 +175,9 @@ export default function Products({ onOpenModal }: ProductsProps) {
                       background:
                         status.kind === 'unavailable'
                           ? 'rgba(178,34,34,0.92)'
-                          : 'rgba(45,31,20,0.75)',
+                          : highlighted
+                            ? '#8B6340'
+                            : 'rgba(45,31,20,0.75)',
                       backdropFilter: 'blur(8px)',
                       color: '#F5EDE3',
                     }}

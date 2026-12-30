@@ -98,6 +98,13 @@ export default function OrderForm() {
     () => upcomingPickupDates(schedule, orderLeadDays, vacation, dateWindow),
     [schedule, orderLeadDays, vacation, dateWindow]
   )
+  // Dated holiday, current or ahead: say why days are missing from the tiles
+  // and when pickups start again.
+  const holidayEnd =
+    vacation?.isActive && vacation.endDate && vacation.endDate >= todayBrussels() ? vacation.endDate : null
+  const reopening = holidayEnd
+    ? upcomingPickupDates(schedule, orderLeadDays, vacation, DATE_WINDOW_MAX).find((d) => d.date > holidayEnd)
+    : undefined
   const selected = pickupDates.find((d) => d.date === date) || null
   const jour = selected?.jour || ''
 
@@ -389,6 +396,18 @@ export default function OrderForm() {
                 <StepTitle n={1}>Quand passez-vous ?</StepTitle>
 
                 <div id="pickup-dates" className="mb-10">
+                  {holidayEnd && !isDisabled && vacation?.messageFr && (
+                    <p
+                      className="flex items-start gap-3 px-4 py-3 rounded-xl mb-4 text-sm leading-[1.6]"
+                      style={{ background: '#FBF3EC', border: '1px solid #E8D9C8', color: '#6E4D32' }}
+                    >
+                      <Info size={16} className="flex-shrink-0 mt-1" style={{ color: '#A67C52' }} aria-hidden="true" />
+                      <span>
+                        <strong style={{ color: '#2D1F14' }}>{vacation.messageFr}</strong>
+                        {reopening && ` Retraits à nouveau possibles dès le ${formatDateFr(reopening.date)}.`}
+                      </span>
+                    </p>
+                  )}
                   <div role="group" aria-label="Jour de retrait" className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                     {pickupDates.map((d) => {
                       const on = d.date === date

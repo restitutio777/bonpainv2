@@ -84,6 +84,15 @@ export function isOrderable(product: SanityProduct, now: Date = new Date()): boo
   return product.orderInForm !== false && getProductStatus(product, now).available
 }
 
+/**
+ * In season right now, with an end date, and orderable (Galette des rois):
+ * gets a short link above the grid and a gold frame. Ends by itself with the
+ * season.
+ */
+export function isSeasonHighlight(product: SanityProduct, now: Date = new Date()): boolean {
+  return Boolean(product.isSeasonal && product.seasonEnd) && isOrderable(product, now)
+}
+
 type Priced = Pick<SanityProduct, 'price' | 'priceUnit' | 'portionGrams'>
 
 const euro = (n: number) => `€${n.toFixed(2).replace('.', ',')}`
