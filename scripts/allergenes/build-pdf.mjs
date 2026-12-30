@@ -69,7 +69,7 @@ const GROUPS = [
   {
     title: 'Tartes',
     items: [
-      ['Galette des rois', 'gluten (froment) · lait · œufs · fruits à coque (amandes)'],
+      ['Galette des rois', 'gluten (froment) · lait (beurre) · œufs · fruits à coque (amandes)'],
       [
         'Tarte du jour',
         'gluten (froment) · lait · œufs · selon la garniture : fruits à coque, céleri, moutarde',
@@ -226,9 +226,9 @@ const html = `<!doctype html>
   .al .det{color:#7D6B59;font-weight:400;}
   .dot{color:var(--accent);margin:0 2.2mm;font-weight:700;}
 
-  /* page 2 groups full width, extra air */
+  /* page 2 groups full width; Abstand knapp, sonst schneidet .page den Rechtshinweis ab */
   .wide .items{column-count:1;}
-  .wide .item{padding:3.1mm 0;}
+  .wide .item{padding:1.9mm 0;}
 
   /* ---- Footer / legal -------------------------------------------------- */
   /* zentrierter, horizontaler Abschluss statt hoher Seitenspalte */
@@ -282,7 +282,7 @@ const html = `<!doctype html>
 
   <!-- ================= PAGE 2 ================= -->
   <div class="page">
-    <div class="pad body" style="padding-top:13mm;">
+    <div class="pad body" style="padding-top:10mm;">
       ${renderGroup(viennois, 'wide')}
       ${renderGroup(tartes, 'wide')}
       ${renderGroup(specialites, 'wide')}
