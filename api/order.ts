@@ -51,6 +51,7 @@ import {
   type Res,
 } from '../server/common.js'
 import { fetchCatalog } from '../server/catalog.js'
+import { CLOSED_DATES } from '../server/closed-dates.js'
 import { ITEM_NAME_FALLBACK, checkPayload, isRejection, mailDomainExists } from '../server/checks.js'
 import { buildBakerDigest, buildBakerSingleOrder, dayEntries, storeOrder } from '../server/day.js'
 import { buildCustomerConfirmation } from '../server/mails.js'
@@ -80,6 +81,10 @@ export default async function handler(req: Req, res: Res) {
     return res.status(checked.status).json(checked.body)
   }
   const { order, lines } = checked
+  // The form does not offer these days; a page cached before the change still can.
+  if (CLOSED_DATES.includes(order.pickup.date)) {
+    return res.status(400).json({ error: 'closed_day' })
+  }
 
   // Metadata only. The full order goes to the log solely when it would
   // otherwise be lost (below); everything else is in Redis and the mails.
