@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
 
-export function useScrollAnimation() {
+/**
+ * Pass `content` when the animated elements come from loaded data: a returning
+ * visitor first sees the cached products, and a card added by the fresh answer
+ * would otherwise never be observed and stay invisible.
+ */
+export function useScrollAnimation(content?: unknown) {
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -17,7 +22,7 @@ export function useScrollAnimation() {
     elements.forEach((el) => observer.observe(el));
 
     return () => observer.disconnect();
-  }, []);
+  }, [content]);
 }
 
 export function useScrollRef<T extends HTMLElement>() {

@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import { useSanity } from '../context/SanityContext'
+import { todayBrussels } from '../lib/pickup'
 
 export default function VacationBanner() {
   const [dismissed, setDismissed] = useState(false)
   const { vacation } = useSanity()
 
   if (dismissed || !vacation?.isActive) return null
+  // Gone by itself the day after the holiday, even if nobody opens the studio.
+  if (vacation.endDate && todayBrussels() > vacation.endDate) return null
 
   const message = vacation.messageFr
   const messageDe = vacation.messageDe
