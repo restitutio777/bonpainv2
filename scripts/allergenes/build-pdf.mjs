@@ -69,7 +69,7 @@ const GROUPS = [
   {
     title: 'Tartes',
     items: [
-      ['Galette des rois', 'gluten (froment) · lait · œufs · fruits à coque (amandes)'],
+      ['Galette des rois', 'gluten (froment) · lait (beurre) · œufs · fruits à coque (amandes)'],
       [
         'Tarte du jour',
         'gluten (froment) · lait · œufs · selon la garniture : fruits à coque, céleri, moutarde',
