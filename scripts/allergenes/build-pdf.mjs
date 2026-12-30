@@ -23,7 +23,7 @@ const root = resolve(here, '../..')
 
 // Versionsstand (sichtbar auf dem Dokument). Rezeptbasis: Matrix 19.10.2026;
 // bestätigte Annahmen des Betreibers 26.10.2026; Korrekturen Benjamin 27.10.2026.
-const DATE_LABEL = '30 octobre 2026'
+const DATE_LABEL = '30 décembre 2026'
 
 // --- Produktdaten (Reihenfolge wie auf der Website, nach sortOrder) ----------
 // allergens: wortgleich zu Sanity. « · » trennt Allergene, Klammer = Getreide/
@@ -69,6 +69,7 @@ const GROUPS = [
   {
     title: 'Tartes',
     items: [
+      ['Galette des rois', 'gluten (froment) · lait · œufs · fruits à coque (amandes)'],
       [
         'Tarte du jour',
         'gluten (froment) · lait · œufs · selon la garniture : fruits à coque, céleri, moutarde',

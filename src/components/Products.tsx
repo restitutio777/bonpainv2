@@ -37,8 +37,8 @@ interface ProductsProps {
 }
 
 export default function Products({ onOpenModal }: ProductsProps) {
-  useScrollAnimation()
   const { products, content } = useSanity()
+  useScrollAnimation(products)
   const { cart, addToCart } = useCart()
 
   const label = content?.productsLabel || 'Nos pains'
